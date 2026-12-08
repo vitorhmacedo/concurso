@@ -22,6 +22,7 @@ mark{background:var(--hl);padding:0 6px}
 ul{list-style:none;padding:0;margin:0}
 .r{padding:10px 0;border-bottom:1px dashed #9fb0c4}
 .r.late b{color:var(--red)}
+.ev b{background:var(--hl);padding:0 6px}
 .r small{display:block;color:var(--mut);margin-left:26px;font-size:14px}
 .tl{display:flex;gap:6px;margin:6px 0 0 26px;flex-wrap:wrap}
 button{font-size:14px;border:1.5px solid var(--ink);background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--ink)}
@@ -60,7 +61,7 @@ const P=s=>new Date(s+'T12:00:00'),today=()=>iso(new Date());
 const add=(s,n)=>{const d=P(s);d.setDate(d.getDate()+n);return iso(d)};
 const fm=s=>s.slice(8)+'/'+s.slice(5,7);
 const dif=(a,b)=>Math.round((P(b)-P(a))/864e5);
-const D0={key:'',model:'gemini-3.5-flash-lite',h:2,mpt:45,days:[1,2,3,4,5,6],exams:[],done:{},rev:{},skip:{},ai:{}};
+const D0={key:'',model:'gemini-3.5-flash-lite',h:2,mpt:45,days:[1,2,3,4,5,6],exams:[],done:{},rev:{},skip:{},ai:{},ev:{}};
 let S;try{S={...D0,...JSON.parse(localStorage.getItem('estudo'))}}catch(e){S={...D0}}
 if(S.model==='gemini-2.5-flash')S.model=D0.model;
 const save=()=>{try{localStorage.setItem('estudo',JSON.stringify(S))}catch(e){alert('Armazenamento cheio. Exporte um backup em Config e apague as respostas da IA.')}};
@@ -71,7 +72,15 @@ const parseT=t=>{const r=[];t.split('\n').forEach(l=>{l=l.trim();if(!l)return;if
 const ser=d=>d.map(x=>'# '+x.n+'\n'+x.t.map(t=>'- '+t).join('\n')).join('\n\n');
 
 /* ---------- cronograma integrado ---------- */
+let SD={};
+const wk=d=>{const m=add(d,-((P(d).getDay()+6)%7));return[0,1,2,3,4,5,6].map(i=>add(m,i))};
+const rvDay=d=>{const w=wk(d);return[w[5],w[6],w[4],w[3],w[2],w[1],w[0]].find(x=>S.days.includes(P(x).getDay()))};
+function simDays(){const o={},b=Object.values(S.done).map(v=>v.d).sort()[0];if(!b||!S.days.length)return o;for(let n=1;n<=40;n++){let d=add(b,20*n),g=0;while(!S.days.includes(P(d).getDay())&&g++<7)d=add(d,1);o[d]=n}return o}
+const evOn=d=>SD[d]?{id:'sim:'+d,type:'sim',date:d}:(S.days.length&&Object.keys(S.done).length&&rvDay(d)==d)?{id:'rev:'+d,type:'rev',date:d}:null;
+const resv=d=>{const e=evOn(d);return e&&!S.ev[e.id]?(e.type=='sim'?90:60):0};
+const evDue=t=>{const r=[];for(let i=10;i>=0;i--){const d=add(t,-i),e=evOn(d);if(e&&!S.ev[e.id]&&(d<t||!S.skip[t])&&(e.type=='sim'||(i<=6&&Object.values(S.done).some(v=>v.d>add(d,-7)&&v.d<=d))))r.push(e)}return r};
 function plan(){
+ SD=simDays();
  const t0=today(),m=new Map(),out={},act=S.exams.filter(e=>e.date&&e.date>=t0);
  act.forEach(e=>e.disc.forEach(d=>d.t.forEach((t,i)=>{
   const k=nz(d.n)+'|'+nz(t),x=m.get(k);
@@ -82,23 +91,30 @@ function plan(){
  const T={};let late=0;
  if(S.days.length){
   const cap=S.h*60,dn=Object.values(S.done).filter(v=>v.d==t0).length;
-  let day=S.skip[t0]?add(t0,1):t0,used=S.skip[t0]?0:dn*S.mpt;
+  let day=S.skip[t0]?add(t0,1):t0,used=(S.skip[t0]?0:dn*S.mpt)+resv(day);
   for(const x of pend){
    for(;;){
-    if(!S.days.includes(P(day).getDay())||(used&&used+S.mpt>cap)){day=add(day,1);used=0;continue}
+    if(!S.days.includes(P(day).getDay())||(used&&used+S.mpt>cap)){day=add(day,1);used=resv(day);continue}
     break}
    x.at=day;x.late=day>=x.due;if(x.late)late++;used+=S.mpt;T[x.k]=x;(out[day]=out[day]||[]).push(x);
   }
  }
- return{out,T,late,act};
+ const ev={};for(let i=0;i<=60;i++){const d=add(t0,i),e=evOn(d);if(e&&!S.ev[e.id])ev[d]=[e]}
+ return{out,T,late,act,ev};
 }
 const revs=t=>{const r=[];for(const[k,v]of Object.entries(S.done))for(const n of[1,7,30]){const rk=k+'#'+n,dd=add(v.d,n);if(dd<=t&&dd>=add(t,-14)&&!S.rev[rk])r.push({rk,n:v.n,s:v.s,x:n})}return r};
 
 /* ---------- IA (Gemini) ---------- */
 async function ia(p,json){
  if(!S.key)throw Error('Cole sua chave do Gemini na aba Config.');
- const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${S.model}:generateContent?key=${encodeURIComponent(S.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:p}]}],generationConfig:json?{responseMimeType:'application/json'}:{}})});
- const j=await r.json();if(!r.ok)throw Error(j.error?.message||'Erro '+r.status);
+ let r,j;
+ for(let i=0;i<4;i++){
+  r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${S.model}:generateContent?key=${encodeURIComponent(S.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:p}]}],generationConfig:json?{responseMimeType:'application/json'}:{}})});
+  j=await r.json();
+  if(r.ok||![429,500,503].includes(r.status)||i==3)break;
+  await new Promise(s=>setTimeout(s,2000*2**i));
+ }
+ if(!r.ok){const e=Error(j.error?.message||'Erro '+r.status);e.st=r.status;throw e}
  return(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text).join('');
 }
 const TL={teoria:'Teoria',resumo:'Resumo',questoes:'Questões',cards:'Flashcards'};
@@ -114,9 +130,32 @@ async function tool(k,ty,rg){
  try{
   if(rg||!S.ai[ck]){S.ai[ck]=await ia(PR[ty](x.d,x.t,x.ex[0].banca));save()}
   $('#mc').innerHTML=`<h3>${TL[ty]}: ${esc(x.t)}</h3><div class="tx">${md(S.ai[ck])}</div><button data-a="ia" data-k="${esc(k)}" data-t="${ty}" data-r="1">Gerar de novo</button>`;
- }catch(e){$('#mc').innerHTML='<p class="w">Erro: '+esc(e.message)+'</p><p>Confira a chave e o nome do modelo em Config.</p>'}
+ }catch(e){$('#mc').innerHTML='<p class="w">Erro: '+esc(e.message)+'</p><p>'+([429,500,503].includes(e.st)?'O Google está sobrecarregado ou o limite gratuito foi atingido. O site já tentou 4 vezes sozinho. Espere alguns minutos e clique de novo.':'Confira a chave e o nome do modelo em Config.')+'</p>'}
 }
 
+const exKeys=x=>{const s=new Set();x.disc.forEach(d=>d.t.forEach(t=>s.add(nz(d.n)+'|'+nz(t))));return s};
+const grp=en=>{const g={};en.forEach(([,v])=>(g[v.s]=g[v.s]||[]).push(v.n));return Object.entries(g).map(([d,t])=>'- '+d+': '+t.join('; ')).join('\n')};
+const STY=b=>`no estilo da banca ${b}. Se a banca for CEBRASPE/CESPE, use itens de Certo ou Errado; nas demais, múltipla escolha de A a E`;
+const evRev=d=>Object.entries(S.done).filter(([,v])=>v.d>add(d,-7)&&v.d<=d);
+const eh=e=>'<p class="w">Erro: '+esc(e.message)+'</p><p>'+([429,500,503].includes(e.st)?'O Google está sobrecarregado ou o limite gratuito foi atingido. O site já tentou 4 vezes sozinho. Espere alguns minutos e clique de novo.':'Confira a chave e o nome do modelo em Config.')+'</p>';
+async function evTool(id,mode,xid,rg){
+ const ty=id.slice(0,3),date=id.slice(4);let en,bn,ti;
+ if(ty=='rev'){en=evRev(date);ti='Revisão da semana';bn=[...new Set(S.exams.filter(e=>e.banca&&[...exKeys(e)].some(k=>en.some(([q])=>q==k))).map(e=>e.banca))].join(', ')||'não informada'}
+ else{const x=S.exams.find(e=>e.id==xid);if(!x)return;const ks=exKeys(x);en=Object.entries(S.done).filter(([k])=>ks.has(k));ti='Simulado: '+x.name;bn=x.banca||'não informada'}
+ $('#mc').innerHTML='<p>Gerando conteúdo…</p>';if(!$('#m').open)$('#m').showModal();
+ if(!en.length){$('#mc').innerHTML='<p>Nenhum tópico estudado neste período ainda.</p>';return}
+ const ck='ev:'+id+':'+mode+':'+(xid||''),tm=grp(en);
+ const PM={res:`Faça uma revisão consolidada, objetiva e em tópicos dos temas que estudei nesta semana, organizada por disciplina, com os pontos mais cobrados em prova e as pegadinhas mais comuns (banca: ${bn}).\n\nTEMAS:\n${tm}`,
+  q:`Crie 10 questões inéditas ${STY(bn)}, cobrindo APENAS os temas abaixo e distribuídas entre eles. Coloque o gabarito comentado ao final.\n\nTEMAS:\n${tm}`,
+  sim:`Monte um simulado com 20 questões inéditas ${STY(bn)}, cobrindo APENAS os temas já estudados abaixo (conteúdo cumulativo), distribuídas proporcionalmente entre as disciplinas e com dificuldade crescente. Coloque o gabarito comentado somente ao final, depois de todas as questões.\n\nTEMAS ESTUDADOS:\n${tm}`};
+ try{
+  if(rg||!S.ai[ck]){S.ai[ck]=await ia(PM[mode]);save()}
+  $('#mc').innerHTML=`<h3>${esc(ti)}</h3><div class="tx">${md(S.ai[ck])}</div><button data-a="ev" data-k="${id}" data-t="${mode}" data-x="${xid||''}" data-r="1">Gerar de novo</button>`;
+ }catch(e){$('#mc').innerHTML=eh(e)}
+}
+const evRow=e=>{const rv=e.type=='rev',n=rv?evRev(e.date).length:0;
+ const bt=rv?`<button data-a="ev" data-k="${e.id}" data-t="res">Resumo da semana</button><button data-a="ev" data-k="${e.id}" data-t="q">Questões da semana</button>`:S.exams.filter(x=>[...exKeys(x)].some(k=>S.done[k])).map(x=>`<button data-a="ev" data-k="${e.id}" data-t="sim" data-x="${x.id}">Simulado: ${esc(x.name)}</button>`).join('');
+ return `<li class="r ev"><label><input type="checkbox" data-a="ed" data-k="${e.id}"><b>${rv?'Revisão da semana':'Simulado cumulativo'}</b></label><small>${rv?n+' tópico(s) estudados nos últimos 7 dias':'Só temas já estudados, a cada 20 dias'}${e.date<today()?' · atrasado':''}</small><span class="tl">${bt}</span></li>`};
 /* ---------- telas ---------- */
 const row=x=>`<li class="r${x.late?' late':''}"><label><input type="checkbox" data-a="tg" data-k="${esc(x.k)}"><b>${esc(x.t)}</b></label><small>${esc(x.d)} · ${x.ex.map(e=>esc(e.name)).join(', ')}${x.late?' · não cabe antes da prova':''}</small><span class="tl">${Object.keys(TL).map(t=>`<button data-a="ia" data-k="${esc(x.k)}" data-t="${t}">${TL[t]}</button>`).join('')}</span></li>`;
 function vH(){
@@ -124,6 +163,7 @@ function vH(){
  let h=`<h2><mark>${WD[P(t).getDay()]}, ${fm(t)}</mark></h2>`;
  if(!S.exams.length)return h+'<p>Comece em <b>Concursos</b>: cadastre até 5 provas e o conteúdo programático. Depois informe suas horas por dia em <b>Config</b>.</p>';
  if(PL.late)h+=`<p class="w">${PL.late} tópico(s) não cabem antes da prova no ritmo atual. Aumente as horas por dia ou os dias de estudo.</p>`;
+ const ed=evDue(t);if(ed.length)h+=`<h3>Revisão e simulado</h3><ul>${ed.map(evRow).join('')}</ul>`;
  if(S.skip[t])h+='<p class="n">Hoje marcado como não estudado. Os tópicos pendentes foram redistribuídos.</p><button data-a="sk">Desfazer</button>';
  else{
   h+=`<p>${l.length} tópico(s) pendente(s) hoje · cerca de ${(l.length*S.mpt/60).toFixed(1)} h</p>`;
@@ -138,9 +178,10 @@ function vP(){
  S.exams.forEach(e=>{let tot=0,dn=0;e.disc.forEach(d=>d.t.forEach(t=>{tot++;if(S.done[nz(d.n)+'|'+nz(t)])dn++}));
   const dd=e.date?dif(today(),e.date):null;
   h+=`<p><b>${esc(e.name)}</b> · ${dn}/${tot} tópicos${dd!=null?` · ${dd>=0?dd+' dia(s) para a prova':'prova já passou'}`:''}</p><div class="bar"><i style="width:${tot?dn/tot*100:0}%"></i></div>`});
- const ks=Object.keys(PL.out).sort().slice(0,21);
+ const ks=[...new Set([...Object.keys(PL.out),...Object.keys(PL.ev)])].sort().slice(0,21);
+ const el=e=>`<li class="r ev"><b>${e.type=='rev'?'Revisão da semana':'Simulado cumulativo'}</b><small>${e.type=='rev'?'Resumo e questões do que você estudou nos últimos 7 dias':'Questões só dos temas já estudados'}</small></li>`;
  if(PL.late)h+=`<p class="w">${PL.late} tópico(s) não cabem antes da prova (em vermelho).</p>`;
- return h+(ks.length?ks.map(k=>`<h3>${WD[P(k).getDay()]}, ${fm(k)}</h3><ul>${PL.out[k].map(row).join('')}</ul>`).join(''):'<p>Nenhum tópico pendente.</p>');
+ return h+(ks.length?ks.map(k=>`<h3>${WD[P(k).getDay()]}, ${fm(k)}</h3><ul>${(PL.ev[k]||[]).map(el).join('')}${(PL.out[k]||[]).map(row).join('')}</ul>`).join(''):'<p>Nenhum tópico pendente.</p>');
 }
 function vE(){
  return '<h2>Concursos</h2>'+S.exams.map(e=>`<details class="ex" ${e.id==openId?'open':''}><summary>${esc(e.name||'Novo concurso')} ${e.date?'· '+fm(e.date):''}</summary>
@@ -173,6 +214,8 @@ document.addEventListener('click',async ev=>{
  if(a=='tg'){if(S.done[k])delete S.done[k];else{const x=PL.T[k];S.done[k]={d:t0,n:x.t,s:x.d}}save();return render()}
  if(a=='rv'){S.rev[k]=1;save();return render()}
  if(a=='sk'){S.skip[t0]=!S.skip[t0];save();return render()}
+ if(a=='ed'){if(S.ev[k])delete S.ev[k];else S.ev[k]=1;save();return render()}
+ if(a=='ev')return evTool(k,b.dataset.t,b.dataset.x,b.dataset.r);
  if(a=='ia')return tool(k,b.dataset.t,b.dataset.r);
  if(a=='nw'){const id=Date.now();S.exams.push({id,name:'Novo concurso',banca:'',date:'',cargo:'',disc:[]});openId=id;save();return render()}
  if(a=='rm'){if(confirm('Excluir este concurso?')){S.exams=S.exams.filter(e=>e.id!=k);save();render()}return}
