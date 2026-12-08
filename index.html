@@ -60,8 +60,9 @@ const P=s=>new Date(s+'T12:00:00'),today=()=>iso(new Date());
 const add=(s,n)=>{const d=P(s);d.setDate(d.getDate()+n);return iso(d)};
 const fm=s=>s.slice(8)+'/'+s.slice(5,7);
 const dif=(a,b)=>Math.round((P(b)-P(a))/864e5);
-const D0={key:'',model:'gemini-2.5-flash',h:2,mpt:45,days:[1,2,3,4,5,6],exams:[],done:{},rev:{},skip:{},ai:{}};
+const D0={key:'',model:'gemini-3.5-flash-lite',h:2,mpt:45,days:[1,2,3,4,5,6],exams:[],done:{},rev:{},skip:{},ai:{}};
 let S;try{S={...D0,...JSON.parse(localStorage.getItem('estudo'))}}catch(e){S={...D0}}
+if(S.model==='gemini-2.5-flash')S.model=D0.model;
 const save=()=>{try{localStorage.setItem('estudo',JSON.stringify(S))}catch(e){alert('Armazenamento cheio. Exporte um backup em Config e apague as respostas da IA.')}};
 let tab=S.exams.length?'h':'ex',PL,openId=null;
 
@@ -143,9 +144,9 @@ function vP(){
 }
 function vE(){
  return '<h2>Concursos</h2>'+S.exams.map(e=>`<details class="ex" ${e.id==openId?'open':''}><summary>${esc(e.name||'Novo concurso')} ${e.date?'· '+fm(e.date):''}</summary>
-<div class="f"><label>Nome<input id="n${e.id}" value="${esc(e.name)}"></label><label>Banca<input id="b${e.id}" value="${esc(e.banca)}"></label><label>Data da prova<input type="date" id="d${e.id}" value="${e.date}"></label><label>Cargo (opcional)<input id="g${e.id}" value="${esc(e.cargo||'')}"></label></div>
+<div class="f"><label>Nome<input id="n${e.id}" value="${esc(e.name)}"></label><label>Banca<input id="b${e.id}" value="${esc(e.banca)}"></label><label>Data da prova<input type="date" id="d${e.id}" value="${e.date}"></label><label>Cargo pretendido<input id="g${e.id}" value="${esc(e.cargo||'')}"></label></div>
 <label>Edital: carregue o PDF ou cole o texto<input type="file" accept="application/pdf" data-pdf="${e.id}"><textarea id="x${e.id}" rows="3"></textarea></label>
-<button data-a="ex" data-k="${e.id}">Extrair matérias com IA</button>
+<button data-a="ex" data-k="${e.id}">Extrair dados do edital</button> <small>Preenche nome, banca, data e disciplinas do cargo</small>
 <label>Conteúdo programático (# Disciplina e - tópico). Revise e edite<textarea id="c${e.id}" rows="12">${esc(ser(e.disc))}</textarea></label>
 <button class="p" data-a="sv" data-k="${e.id}">Salvar</button> <button data-a="rm" data-k="${e.id}">Excluir</button></details>`).join('')
  +(S.exams.length<5?'<button class="g p" data-a="nw">Adicionar concurso</button>':'<p>Limite de 5 concursos atingido.</p>');
@@ -177,15 +178,22 @@ document.addEventListener('click',async ev=>{
  if(a=='rm'){if(confirm('Excluir este concurso?')){S.exams=S.exams.filter(e=>e.id!=k);save();render()}return}
  if(a=='sv'){const e=S.exams.find(e=>e.id==k);e.name=$('#n'+k).value;e.banca=$('#b'+k).value;e.date=$('#d'+k).value;e.cargo=$('#g'+k).value;e.disc=parseT($('#c'+k).value);openId=e.id;save();return render()}
  if(a=='ex'){
-  const tx=$('#x'+k).value.trim();if(!tx)return alert('Carregue o PDF ou cole o texto do edital primeiro.');
-  const cg=$('#g'+k).value;b.disabled=true;b.textContent='Lendo o edital…';
+  const tx=$('#x'+k).value.trim(),cg=$('#g'+k).value.trim();
+  if(!tx)return alert('Carregue o PDF ou cole o texto do edital primeiro.');
+  if(!cg)return alert('Digite o cargo pretendido para filtrar o conteúdo.');
+  b.disabled=true;b.textContent='Lendo o edital…';
   try{
-   const r=await ia(`Do edital abaixo, extraia o conteúdo programático${cg?' do cargo "'+cg+'"':''}, por disciplina. Divida em tópicos de estudo de cerca de ${S.mpt} minutos cada, sem inventar itens que não estejam no edital. Responda SOMENTE um JSON: [{"disciplina":"...","topicos":["..."]}]\n\nEDITAL:\n`+tx.slice(0,200000),true);
-   const j=JSON.parse(r.replace(/```json|```/g,'').trim());
-   $('#c'+k).value=ser(j.map(x=>({n:x.disciplina,t:x.topicos||[]})));
-   alert('Matérias extraídas. Revise o texto e clique em Salvar.');
+   const r=await ia(`Leia o edital abaixo e responda SOMENTE um JSON no formato {"concurso":"nome do órgão/concurso","banca":"banca organizadora ou null","data_prova":"AAAA-MM-DD ou null","disciplinas":[{"disciplina":"...","topicos":["..."]}]}. Use null em data_prova se o edital não informar uma data definida para a prova objetiva. Em disciplinas, traga só o conteúdo programático do cargo "${cg}" (inclua o conteúdo comum a todos os cargos, se houver). Divida em tópicos de estudo de cerca de ${S.mpt} minutos, sem inventar itens que não estejam no edital.\n\nEDITAL:\n`+tx.slice(0,200000),true);
+   const j=JSON.parse(r.replace(/```json|```/g,'').trim()),av=[],ds=j.disciplinas||[];
+   if(j.concurso)$('#n'+k).value=j.concurso;
+   if(j.banca)$('#b'+k).value=j.banca;
+   if(/^\d{4}-\d{2}-\d{2}$/.test(j.data_prova||''))$('#d'+k).value=j.data_prova;else av.push('A data da prova não consta no edital. Preencha quando for divulgada; sem ela o plano não calcula o prazo.');
+   $('#c'+k).value=ser(ds.map(x=>({n:x.disciplina,t:x.topicos||[]})));
+   if(!ds.length)av.push('Nenhuma disciplina encontrada. Confira o cargo digitado ou cole o texto do anexo de conteúdo programático.');
+   if(tx.length>200000)av.push('O edital era muito longo e o final foi cortado; confira se faltam disciplinas.');
+   alert('Dados extraídos. Revise tudo e clique em Salvar.'+(av.length?'\n\nAtenção:\n- '+av.join('\n- '):''));
   }catch(e){alert('Erro: '+e.message)}
-  b.disabled=false;b.textContent='Extrair matérias com IA';return;
+  b.disabled=false;b.textContent='Extrair dados do edital';return;
  }
  if(a=='cf'){S.key=$('#ck').value.trim();S.model=$('#cm').value.trim()||D0.model;S.h=+$('#ch').value||2;S.mpt=+$('#cp').value||45;S.days=[...document.querySelectorAll('.cd:checked')].map(c=>+c.value);save();return render()}
  if(a=='ee'){const o={...S,key:''},u=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='estudos-backup-'+t0+'.json';l.click();return}
