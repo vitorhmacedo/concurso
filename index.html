@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caderno de Estudos para Concursos</title>
+<meta name="description" content="Plano de estudos integrado para até 5 concursos, com reagendamento automático e IA para teoria, questões e flashcards.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14213D;--pap:#F3F6FA;--grid:#DCE5EF;--red:#E03E52;--hl:#FFE066;--mut:#5B6B80}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background-color:var(--pap);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:28px 28px;font:17px/1.55 'Source Serif 4',Georgia,serif}
+h1,h2,h3,h4,button,nav a,summary,label>span{font-family:'Bricolage Grotesque',system-ui,sans-serif}
+header{padding:18px 16px 0;max-width:780px;margin:auto}
+h1{margin:0;font-size:26px}
+nav{display:flex;gap:6px;margin:12px 0 0;flex-wrap:wrap}
+nav button{border:2px solid var(--ink);background:#fff;padding:6px 14px;border-radius:8px 8px 0 0;font-size:15px;cursor:pointer;color:var(--ink)}
+nav button.on{background:var(--ink);color:#fff}
+main{max-width:780px;margin:0 auto 60px;background:#fffffff2;border:2px solid var(--ink);border-left:6px double var(--red);padding:8px 22px 24px;min-height:60vh}
+mark{background:var(--hl);padding:0 6px}
+ul{list-style:none;padding:0;margin:0}
+.r{padding:10px 0;border-bottom:1px dashed #9fb0c4}
+.r.late b{color:var(--red)}
+.r small{display:block;color:var(--mut);margin-left:26px;font-size:14px}
+.tl{display:flex;gap:6px;margin:6px 0 0 26px;flex-wrap:wrap}
+button{font-size:14px;border:1.5px solid var(--ink);background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--ink)}
+button:hover{background:var(--hl)}
+button.p{background:var(--ink);color:#fff}
+button.g{margin-top:14px}
+input,textarea{width:100%;font:inherit;font-size:15px;padding:6px 8px;border:1.5px solid var(--ink);border-radius:6px;background:#fff}
+input[type=checkbox]{width:auto;margin-right:8px;accent-color:var(--red)}
+label{display:block;margin:8px 0;font-size:14px}
+.f{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+details.ex{border:1.5px solid var(--ink);border-radius:8px;padding:8px 12px;margin:10px 0;background:#fff}
+summary{cursor:pointer;font-weight:700}
+.bar{height:10px;background:#e3eaf2;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--red)}
+.n{background:var(--hl);padding:8px 12px;border-radius:6px}
+.w{border-left:4px solid var(--red);padding-left:10px;color:var(--red)}
+dialog{max-width:720px;width:92vw;border:2px solid var(--ink);border-radius:10px;padding:18px;max-height:88vh}
+.tx{white-space:pre-wrap;margin:10px 0}
+.days label{display:inline-block;margin-right:12px}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media(max-width:560px){.f{grid-template-columns:1fr}main{padding:8px 14px 20px}}
+</style>
+</head>
+<body>
+<header><h1>Caderno de Estudos</h1>
+<nav id="nv"></nav></header>
+<main id="v"></main>
+<dialog id="m"><div id="mc"></div><button class="g" onclick="m.close()">Fechar</button></dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),WD=['dom','seg','ter','qua','qui','sex','sáb'];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nz=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const P=s=>new Date(s+'T12:00:00'),today=()=>iso(new Date());
+const add=(s,n)=>{const d=P(s);d.setDate(d.getDate()+n);return iso(d)};
+const fm=s=>s.slice(8)+'/'+s.slice(5,7);
+const dif=(a,b)=>Math.round((P(b)-P(a))/864e5);
+const D0={key:'',model:'gemini-2.5-flash',h:2,mpt:45,days:[1,2,3,4,5,6],exams:[],done:{},rev:{},skip:{},ai:{}};
+let S;try{S={...D0,...JSON.parse(localStorage.getItem('estudo'))}}catch(e){S={...D0}}
+const save=()=>{try{localStorage.setItem('estudo',JSON.stringify(S))}catch(e){alert('Armazenamento cheio. Exporte um backup em Config e apague as respostas da IA.')}};
+let tab=S.exams.length?'h':'ex',PL,openId=null;
+
+/* ---------- conteúdo programático: texto <-> dados ---------- */
+const parseT=t=>{const r=[];t.split('\n').forEach(l=>{l=l.trim();if(!l)return;if(l[0]=='#')r.push({n:l.replace(/^#+\s*/,''),t:[]});else{if(!r.length)r.push({n:'Geral',t:[]});r[r.length-1].t.push(l.replace(/^[-•*\d.)\s]+/,''))}});return r.filter(d=>d.n)};
+const ser=d=>d.map(x=>'# '+x.n+'\n'+x.t.map(t=>'- '+t).join('\n')).join('\n\n');
+
+/* ---------- cronograma integrado ---------- */
+function plan(){
+ const t0=today(),m=new Map(),out={},act=S.exams.filter(e=>e.date&&e.date>=t0);
+ act.forEach(e=>e.disc.forEach(d=>d.t.forEach((t,i)=>{
+  const k=nz(d.n)+'|'+nz(t),x=m.get(k);
+  if(!x)m.set(k,{k,d:d.n,t,i,due:e.date,ex:[e]});
+  else{x.ex.push(e);if(e.date<x.due)x.due=e.date;x.i=Math.min(x.i,i)}
+ })));
+ const pend=[...m.values()].filter(x=>!S.done[x.k]).sort((a,b)=>a.due<b.due?-1:a.due>b.due?1:a.i-b.i||a.d.localeCompare(b.d));
+ const T={};let late=0;
+ if(S.days.length){
+  const cap=S.h*60,dn=Object.values(S.done).filter(v=>v.d==t0).length;
+  let day=S.skip[t0]?add(t0,1):t0,used=S.skip[t0]?0:dn*S.mpt;
+  for(const x of pend){
+   for(;;){
+    if(!S.days.includes(P(day).getDay())||(used&&used+S.mpt>cap)){day=add(day,1);used=0;continue}
+    break}
+   x.at=day;x.late=day>=x.due;if(x.late)late++;used+=S.mpt;T[x.k]=x;(out[day]=out[day]||[]).push(x);
+  }
+ }
+ return{out,T,late,act};
+}
+const revs=t=>{const r=[];for(const[k,v]of Object.entries(S.done))for(const n of[1,7,30]){const rk=k+'#'+n,dd=add(v.d,n);if(dd<=t&&dd>=add(t,-14)&&!S.rev[rk])r.push({rk,n:v.n,s:v.s,x:n})}return r};
+
+/* ---------- IA (Gemini) ---------- */
+async function ia(p,json){
+ if(!S.key)throw Error('Cole sua chave do Gemini na aba Config.');
+ const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${S.model}:generateContent?key=${encodeURIComponent(S.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:p}]}],generationConfig:json?{responseMimeType:'application/json'}:{}})});
+ const j=await r.json();if(!r.ok)throw Error(j.error?.message||'Erro '+r.status);
+ return(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text).join('');
+}
+const TL={teoria:'Teoria',resumo:'Resumo',questoes:'Questões',cards:'Flashcards'};
+const PR={
+ teoria:(d,t,b)=>`Explique de forma didática e completa o tópico "${t}" da disciplina "${d}" para concurso público (banca: ${b||'não informada'}). Inclua conceitos, o que a banca mais cobra, pegadinhas típicas e exemplos. Português do Brasil, em Markdown.`,
+ resumo:(d,t,b)=>`Faça um resumo objetivo, em tópicos, para revisão rápida do tópico "${t}" (disciplina "${d}", banca: ${b||'não informada'}). Destaque o que costuma cair em prova.`,
+ questoes:(d,t,b)=>`Crie 8 questões inéditas no estilo da banca ${b||'genérica'} sobre "${t}" (disciplina "${d}"). Se a banca for CEBRASPE/CESPE, use itens de Certo ou Errado; nas demais, múltipla escolha de A a E. Coloque o gabarito comentado ao final.`,
+ cards:(d,t)=>`Crie 12 flashcards para memorizar "${t}" (disciplina "${d}", concurso público). Formato de cada um: **P:** pergunta e, na linha seguinte, **R:** resposta curta.`};
+const md=t=>esc(t).replace(/^### (.*)$/gm,'<h4>$1</h4>').replace(/^#{1,2} (.*)$/gm,'<h3>$1</h3>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^[*-] /gm,'• ');
+async function tool(k,ty,rg){
+ const x=PL.T[k];if(!x)return;const ck=k+'#'+ty;
+ $('#mc').innerHTML='<p>Gerando conteúdo…</p>';if(!$('#m').open)$('#m').showModal();
+ try{
+  if(rg||!S.ai[ck]){S.ai[ck]=await ia(PR[ty](x.d,x.t,x.ex[0].banca));save()}
+  $('#mc').innerHTML=`<h3>${TL[ty]}: ${esc(x.t)}</h3><div class="tx">${md(S.ai[ck])}</div><button data-a="ia" data-k="${esc(k)}" data-t="${ty}" data-r="1">Gerar de novo</button>`;
+ }catch(e){$('#mc').innerHTML='<p class="w">Erro: '+esc(e.message)+'</p><p>Confira a chave e o nome do modelo em Config.</p>'}
+}
+
+/* ---------- telas ---------- */
+const row=x=>`<li class="r${x.late?' late':''}"><label><input type="checkbox" data-a="tg" data-k="${esc(x.k)}"><b>${esc(x.t)}</b></label><small>${esc(x.d)} · ${x.ex.map(e=>esc(e.name)).join(', ')}${x.late?' · não cabe antes da prova':''}</small><span class="tl">${Object.keys(TL).map(t=>`<button data-a="ia" data-k="${esc(x.k)}" data-t="${t}">${TL[t]}</button>`).join('')}</span></li>`;
+function vH(){
+ const t=today(),l=PL.out[t]||[],dn=Object.entries(S.done).filter(([,v])=>v.d==t),rv=revs(t);
+ let h=`<h2><mark>${WD[P(t).getDay()]}, ${fm(t)}</mark></h2>`;
+ if(!S.exams.length)return h+'<p>Comece em <b>Concursos</b>: cadastre até 5 provas e o conteúdo programático. Depois informe suas horas por dia em <b>Config</b>.</p>';
+ if(PL.late)h+=`<p class="w">${PL.late} tópico(s) não cabem antes da prova no ritmo atual. Aumente as horas por dia ou os dias de estudo.</p>`;
+ if(S.skip[t])h+='<p class="n">Hoje marcado como não estudado. Os tópicos pendentes foram redistribuídos.</p><button data-a="sk">Desfazer</button>';
+ else{
+  h+=`<p>${l.length} tópico(s) pendente(s) hoje · cerca de ${(l.length*S.mpt/60).toFixed(1)} h</p>`;
+  h+=l.length?`<ul>${l.map(row).join('')}</ul><button class="g" data-a="sk">Não consegui estudar hoje</button>`:'<p>Nada pendente para hoje.</p>';
+ }
+ if(rv.length)h+=`<h3>Revisões</h3><ul>${rv.map(r=>`<li class="r"><label><input type="checkbox" data-a="rv" data-k="${esc(r.rk)}">${esc(r.n)}</label><small>${esc(r.s)} · revisão de ${r.x} dia(s)</small></li>`).join('')}</ul>`;
+ if(dn.length)h+=`<h3>Concluídos hoje</h3><ul>${dn.map(([k,v])=>`<li class="r"><label><input type="checkbox" checked data-a="tg" data-k="${esc(k)}">${esc(v.n)}</label><small>${esc(v.s)}</small></li>`).join('')}</ul>`;
+ return h;
+}
+function vP(){
+ let h='<h2>Plano</h2>';
+ S.exams.forEach(e=>{let tot=0,dn=0;e.disc.forEach(d=>d.t.forEach(t=>{tot++;if(S.done[nz(d.n)+'|'+nz(t)])dn++}));
+  const dd=e.date?dif(today(),e.date):null;
+  h+=`<p><b>${esc(e.name)}</b> · ${dn}/${tot} tópicos${dd!=null?` · ${dd>=0?dd+' dia(s) para a prova':'prova já passou'}`:''}</p><div class="bar"><i style="width:${tot?dn/tot*100:0}%"></i></div>`});
+ const ks=Object.keys(PL.out).sort().slice(0,21);
+ if(PL.late)h+=`<p class="w">${PL.late} tópico(s) não cabem antes da prova (em vermelho).</p>`;
+ return h+(ks.length?ks.map(k=>`<h3>${WD[P(k).getDay()]}, ${fm(k)}</h3><ul>${PL.out[k].map(row).join('')}</ul>`).join(''):'<p>Nenhum tópico pendente.</p>');
+}
+function vE(){
+ return '<h2>Concursos</h2>'+S.exams.map(e=>`<details class="ex" ${e.id==openId?'open':''}><summary>${esc(e.name||'Novo concurso')} ${e.date?'· '+fm(e.date):''}</summary>
+<div class="f"><label>Nome<input id="n${e.id}" value="${esc(e.name)}"></label><label>Banca<input id="b${e.id}" value="${esc(e.banca)}"></label><label>Data da prova<input type="date" id="d${e.id}" value="${e.date}"></label><label>Cargo (opcional)<input id="g${e.id}" value="${esc(e.cargo||'')}"></label></div>
+<label>Edital: carregue o PDF ou cole o texto<input type="file" accept="application/pdf" data-pdf="${e.id}"><textarea id="x${e.id}" rows="3"></textarea></label>
+<button data-a="ex" data-k="${e.id}">Extrair matérias com IA</button>
+<label>Conteúdo programático (# Disciplina e - tópico). Revise e edite<textarea id="c${e.id}" rows="12">${esc(ser(e.disc))}</textarea></label>
+<button class="p" data-a="sv" data-k="${e.id}">Salvar</button> <button data-a="rm" data-k="${e.id}">Excluir</button></details>`).join('')
+ +(S.exams.length<5?'<button class="g p" data-a="nw">Adicionar concurso</button>':'<p>Limite de 5 concursos atingido.</p>');
+}
+function vC(){
+ return `<h2>Config</h2><label>Chave da API do Gemini (fica só neste navegador)<input id="ck" type="password" value="${esc(S.key)}"></label>
+<label>Modelo (altere se o Google renomear)<input id="cm" value="${esc(S.model)}"></label>
+<div class="f"><label>Horas de estudo por dia (média)<input id="ch" type="number" min="0.5" step="0.5" value="${S.h}"></label><label>Minutos por tópico<input id="cp" type="number" min="10" step="5" value="${S.mpt}"></label></div>
+<div class="days">Dias de estudo:<br>${WD.map((d,i)=>`<label><input type="checkbox" class="cd" value="${i}" ${S.days.includes(i)?'checked':''}>${d}</label>`).join('')}</div>
+<button class="g p" data-a="cf">Salvar configurações</button>
+<h3>Backup</h3><button data-a="ee">Exportar dados</button> <label>Importar<input type="file" accept="application/json" data-imp="1"></label>
+<button data-a="cl">Apagar respostas da IA salvas</button>`;
+}
+function render(){
+ PL=plan();
+ $('#nv').innerHTML=[['h','Hoje'],['p','Plano'],['ex','Concursos'],['c','Config']].map(([k,n])=>`<button class="${tab==k?'on':''}" data-a="tab" data-k="${k}">${n}</button>`).join('');
+ $('#v').innerHTML={h:vH,p:vP,ex:vE,c:vC}[tab]();
+}
+
+/* ---------- ações ---------- */
+document.addEventListener('click',async ev=>{
+ const b=ev.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,k=b.dataset.k,t0=today();
+ if(a=='tab'){tab=k;return render()}
+ if(a=='tg'){if(S.done[k])delete S.done[k];else{const x=PL.T[k];S.done[k]={d:t0,n:x.t,s:x.d}}save();return render()}
+ if(a=='rv'){S.rev[k]=1;save();return render()}
+ if(a=='sk'){S.skip[t0]=!S.skip[t0];save();return render()}
+ if(a=='ia')return tool(k,b.dataset.t,b.dataset.r);
+ if(a=='nw'){const id=Date.now();S.exams.push({id,name:'Novo concurso',banca:'',date:'',cargo:'',disc:[]});openId=id;save();return render()}
+ if(a=='rm'){if(confirm('Excluir este concurso?')){S.exams=S.exams.filter(e=>e.id!=k);save();render()}return}
+ if(a=='sv'){const e=S.exams.find(e=>e.id==k);e.name=$('#n'+k).value;e.banca=$('#b'+k).value;e.date=$('#d'+k).value;e.cargo=$('#g'+k).value;e.disc=parseT($('#c'+k).value);openId=e.id;save();return render()}
+ if(a=='ex'){
+  const tx=$('#x'+k).value.trim();if(!tx)return alert('Carregue o PDF ou cole o texto do edital primeiro.');
+  const cg=$('#g'+k).value;b.disabled=true;b.textContent='Lendo o edital…';
+  try{
+   const r=await ia(`Do edital abaixo, extraia o conteúdo programático${cg?' do cargo "'+cg+'"':''}, por disciplina. Divida em tópicos de estudo de cerca de ${S.mpt} minutos cada, sem inventar itens que não estejam no edital. Responda SOMENTE um JSON: [{"disciplina":"...","topicos":["..."]}]\n\nEDITAL:\n`+tx.slice(0,200000),true);
+   const j=JSON.parse(r.replace(/```json|```/g,'').trim());
+   $('#c'+k).value=ser(j.map(x=>({n:x.disciplina,t:x.topicos||[]})));
+   alert('Matérias extraídas. Revise o texto e clique em Salvar.');
+  }catch(e){alert('Erro: '+e.message)}
+  b.disabled=false;b.textContent='Extrair matérias com IA';return;
+ }
+ if(a=='cf'){S.key=$('#ck').value.trim();S.model=$('#cm').value.trim()||D0.model;S.h=+$('#ch').value||2;S.mpt=+$('#cp').value||45;S.days=[...document.querySelectorAll('.cd:checked')].map(c=>+c.value);save();return render()}
+ if(a=='ee'){const o={...S,key:''},u=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='estudos-backup-'+t0+'.json';l.click();return}
+ if(a=='cl'){S.ai={};save();alert('Respostas da IA apagadas.')}
+});
+document.addEventListener('change',async ev=>{
+ const f=ev.target;
+ if(f.dataset.pdf&&f.files[0]){
+  const id=f.dataset.pdf,box=$('#x'+id);box.value='Lendo PDF…';
+  try{
+   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+   const pdf=await pdfjsLib.getDocument({data:await f.files[0].arrayBuffer()}).promise;let t='';
+   for(let i=1;i<=pdf.numPages;i++){const c=await(await pdf.getPage(i)).getTextContent();t+=c.items.map(s=>s.str).join(' ')+'\n'}
+   box.value=t;
+  }catch(e){box.value='';alert('Não consegui ler o PDF ('+e.message+'). Cole o texto do edital manualmente.')}
+ }
+ if(f.dataset.imp&&f.files[0]){
+  try{const o=JSON.parse(await f.files[0].text());S={...D0,...o,key:S.key};save();tab='h';render()}catch(e){alert('Arquivo de backup inválido.')}
+ }
+});
+render();
+</script>
+</body>
+</html>
