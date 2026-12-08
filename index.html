@@ -77,7 +77,7 @@ const wk=d=>{const m=add(d,-((P(d).getDay()+6)%7));return[0,1,2,3,4,5,6].map(i=>
 const rvDay=d=>{const w=wk(d);return[w[5],w[6],w[4],w[3],w[2],w[1],w[0]].find(x=>S.days.includes(P(x).getDay()))};
 function simDays(){const o={},b=Object.values(S.done).map(v=>v.d).sort()[0];if(!b||!S.days.length)return o;for(let n=1;n<=40;n++){let d=add(b,20*n),g=0;while(!S.days.includes(P(d).getDay())&&g++<7)d=add(d,1);o[d]=n}return o}
 const evOn=d=>SD[d]?{id:'sim:'+d,type:'sim',date:d}:(S.days.length&&Object.keys(S.done).length&&rvDay(d)==d)?{id:'rev:'+d,type:'rev',date:d}:null;
-const resv=d=>{const e=evOn(d);return e&&!S.ev[e.id]?(e.type=='sim'?90:60):0};
+const resv=d=>evOn(d)?9999:0;
 const evDue=t=>{const r=[];for(let i=10;i>=0;i--){const d=add(t,-i),e=evOn(d);if(e&&!S.ev[e.id]&&(d<t||!S.skip[t])&&(e.type=='sim'||(i<=6&&Object.values(S.done).some(v=>v.d>add(d,-7)&&v.d<=d))))r.push(e)}return r};
 function plan(){
  SD=simDays();
